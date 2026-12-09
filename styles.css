@@ -45,7 +45,7 @@ body {
    PORTAL / DASHBOARD (index.html)
    ======================================================== */
 .portal-container {
-    max-width: 1280px;
+    max-width: 1340px;
     margin: 0 auto;
     padding: 30px 20px;
 }
@@ -96,11 +96,11 @@ body {
     gap: 22px;
 }
 
-/* 4 Cards Top, 3 Cards Bottom Layout */
+/* 4 Cards Top, 5 Cards Bottom Layout (Desktop) */
 .portal-grid-top,
 .portal-grid-bottom {
     display: grid;
-    gap: 22px;
+    gap: 20px;
     grid-template-columns: 1fr;
 }
 
@@ -118,9 +118,39 @@ body {
     }
     .portal-grid-top {
         grid-template-columns: repeat(4, 1fr);
+        gap: 20px;
     }
     .portal-grid-bottom {
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: repeat(5, 1fr);
+        gap: 16px;
+    }
+    .portal-grid-bottom .portal-card {
+        padding: 20px 16px;
+    }
+    .portal-grid-bottom .portal-card-badge {
+        top: 14px;
+        right: 14px;
+        font-size: 10px;
+        padding: 2px 7px;
+    }
+    .portal-grid-bottom .portal-card-icon {
+        width: 42px;
+        height: 42px;
+        margin-bottom: 12px;
+    }
+    .portal-grid-bottom .portal-card h2 {
+        font-size: 16px;
+        line-height: 1.3;
+    }
+    .portal-grid-bottom .portal-card p {
+        font-size: 12.5px;
+        margin-bottom: 16px;
+        line-height: 1.45;
+    }
+    .portal-grid-bottom .portal-card-btn {
+        padding: 10px 12px;
+        font-size: 12.5px;
+        gap: 6px;
     }
 }
 
