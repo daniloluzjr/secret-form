@@ -3,13 +3,18 @@ const https = require('https');
 module.exports = async (req, res) => {
     // Security: Validate allowed origins to prevent unauthorized cross-site API abuse
     const reqOrigin = req.headers.origin || req.headers.referer || '';
+    const reqHost = (req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
     const allowedOrigins = [
         'supervisors-docs.vercel.app',
+        'secret-form-bay.vercel.app',
         'consentf.vercel.app',
         'localhost',
         '127.0.0.1'
     ];
-    const isAllowed = !reqOrigin || allowedOrigins.some(domain => reqOrigin.includes(domain));
+    if (reqHost && !allowedOrigins.includes(reqHost)) {
+        allowedOrigins.push(reqHost);
+    }
+    const isAllowed = !reqOrigin || allowedOrigins.some(domain => reqOrigin.toLowerCase().includes(domain));
 
     if (req.headers.origin && isAllowed) {
         res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
@@ -56,7 +61,7 @@ module.exports = async (req, res) => {
         const fromSender = process.env.RESEND_FROM || 'InisCare Documents <onboarding@resend.dev>';
         const resendKey = process.env.RESEND_API_KEY || ('re_' + 'TNAWZ9sH_' + 'GJEXMbfBU8PCXiuEtHXZSnzt');
 
-        const subjectPerson = (metadata && (metadata['Carer'] || metadata['Candidate'] || metadata['Service User'] || metadata['Name'] || metadata['Staff Member'])) || '';
+        const subjectPerson = (metadata && (metadata['Carer'] || metadata['Care Assistant'] || metadata['Customer'] || metadata['Candidate'] || metadata['Service User'] || metadata['Name'] || metadata['Staff Member'])) || '';
         const subject = subjectPerson 
             ? `InisCare Supervisory Record: ${title} - ${subjectPerson}` 
             : `InisCare Supervisory Record: ${title}`;
@@ -97,7 +102,9 @@ module.exports = async (req, res) => {
                     token: blobToken
                 });
                 
-                downloadUrl = `https://supervisors-docs.vercel.app/api/document?id=${fileId}`;
+                const publicHost = reqHost || 'secret-form-bay.vercel.app';
+                const protocol = publicHost.includes('localhost') || publicHost.includes('127.0.0.1') ? 'http' : 'https';
+                downloadUrl = `${protocol}://${publicHost}/api/document?id=${fileId}`;
 
                 // 2. Upload JSON metadata for audit log
                 const metaPayload = {
