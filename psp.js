@@ -2128,7 +2128,7 @@ document.addEventListener('DOMContentLoaded', () => {
                                 <polyline points="17 8 12 3 7 8"></polyline>
                                 <line x1="12" y1="3" x2="12" y2="15"></line>
                             </svg>
-                            <span>Import .json Backup</span>
+                            <span>Import Backup</span>
                         </button>
                         <input type="file" id="pspImportFileInput" accept=".json,application/json" style="display:none;">
                         <span class="psp-modal-notice" id="pspModalNotice"></span>
@@ -2136,7 +2136,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div id="pspSavedListContainer" class="psp-saved-list"></div>
                 </div>
                 <div class="psp-modal-footer">
-                    Saved locally on this phone/tablet/PC only &bull; Use Export/Import .json to back up or transfer between devices
+                    Saved on this device only &bull; Use Export / Import to move between devices
                 </div>
             </div>
         `;
@@ -2170,7 +2170,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 listContainer.innerHTML = `
                     <div class="psp-empty-state">
                         ${allRecords.length === 0
-                            ? 'No saved PSPs found on this device yet.<br>Fill in a <strong>Customer Name</strong> and tap <strong>Save Form</strong>, or import a <strong>.json</strong> backup.'
+                            ? 'No saved PSPs on this device yet.<br>Fill in a <strong>Customer Name</strong> and tap <strong>Save Form</strong>.'
                             : 'No saved PSP matches your search.'}
                     </div>
                 `;
@@ -2189,7 +2189,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         </div>
                         <div class="psp-saved-actions">
                             <button type="button" class="psp-btn-open-item" data-open-id="${escAttr(rec.id)}">Open</button>
-                            <button type="button" class="psp-btn-exp-item" data-export-id="${escAttr(rec.id)}" title="Download .json backup file">Export</button>
+                            <button type="button" class="psp-btn-exp-item" data-export-id="${escAttr(rec.id)}" title="Save a backup copy">Export</button>
                             <button type="button" class="psp-btn-del-item" data-del-id="${escAttr(rec.id)}">Delete</button>
                         </div>
                     </div>
@@ -2267,7 +2267,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     setModalNotice(`Imported "${displayName}"!`);
                 } catch (err) {
                     console.error('Import PSP error:', err);
-                    setModalNotice('Could not read .json file.', true);
+                    setModalNotice('Could not read this file.', true);
                 }
             });
         }
@@ -2295,8 +2295,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const id = expBtn.getAttribute('data-export-id');
                 const rec = allRecords.find(r => r.id === id);
                 if (!rec) return;
-                const fileName = exportPspToJsonFile(rec);
-                setModalNotice(`Exported ${fileName}`);
+                exportPspToJsonFile(rec);
+                setModalNotice('Backup saved!');
                 return;
             }
 
