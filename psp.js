@@ -1573,12 +1573,21 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // ========================================================
-    // LOCAL STORAGE PERSISTENCE (SAVE & CLEAN FORM)
+    // LOCAL STORAGE PERSISTENCE (AUTO-DRAFT + MULTI-PSP LIBRARY)
     // ========================================================
+    const btnOpenLocal = document.getElementById('btnOpenLocal');
+    const btnOpenLocalTop = document.getElementById('btnOpenLocalTop');
     const btnSaveLocal = document.getElementById('btnSaveLocal');
     const btnClearLocal = document.getElementById('btnClearLocal');
+    const pspLibCountTop = document.getElementById('pspLibCountTop');
+    const pspLibCountBottom = document.getElementById('pspLibCountBottom');
     const draftStatusEl = document.getElementById('localDraftStatus');
+
     const DRAFT_KEY = 'iniscare_psp_saved_draft';
+    const LIB_LS_KEY = 'iniscare_psp_saved_list_v1';
+    const IDB_NAME = 'iniscare_psp_library';
+    const IDB_STORE = 'psps';
+    const IDB_VERSION = 1;
 
     function escAttr(str) {
         return String(str || '')
@@ -1595,221 +1604,180 @@ document.addEventListener('DOMContentLoaded', () => {
         draftStatusEl.className = `local-draft-status ${type}`;
     }
 
-    function saveLocalDraft(isManual = false) {
+    // IndexedDB helpers (with graceful localStorage fallback)
+    function openPspDb() {
+        return new Promise((resolve, reject) => {
+            if (!window.indexedDB) {
+                reject(new Error('IndexedDB unavailable'));
+                return;
+            }
+            const req = window.indexedDB.open(IDB_NAME, IDB_VERSION);
+            req.onupgradeneeded = (event) => {
+                const db = event.target.result;
+                if (!db.objectStoreNames.contains(IDB_STORE)) {
+                    db.createObjectStore(IDB_STORE, { keyPath: 'id' });
+                }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error || new Error('Failed to open IndexedDB'));
+        });
+    }
+
+    async function getAllSavedPsps() {
         try {
-            const fields = {};
-            document.querySelectorAll('#pspDocument input[id]').forEach(input => {
-                if (input.type !== 'radio' && input.type !== 'checkbox') {
-                    fields[input.id] = input.value;
-                }
+            const db = await openPspDb();
+            const records = await new Promise((resolve, reject) => {
+                const tx = db.transaction(IDB_STORE, 'readonly');
+                const store = tx.objectStore(IDB_STORE);
+                const req = store.getAll();
+                req.onsuccess = () => resolve(req.result || []);
+                req.onerror = () => reject(req.error);
             });
-
-            const textareas = {};
-            document.querySelectorAll('#pspDocument textarea[id]').forEach(ta => {
-                textareas[ta.id] = ta.value;
-            });
-
-            const selects = {};
-            document.querySelectorAll('#pspDocument select[id]').forEach(sel => {
-                selects[sel.id] = sel.value;
-            });
-
-            const checkboxes = {};
-            document.querySelectorAll('#pspDocument input[type="checkbox"][id]').forEach(cb => {
-                checkboxes[cb.id] = cb.checked;
-            });
-
-            const radios = {};
-            document.querySelectorAll('#pspDocument input[type="radio"]:checked').forEach(rb => {
-                radios[rb.name] = rb.value;
-            });
-
-            const regMeds = [];
-            document.querySelectorAll('#regMedBody tr').forEach(tr => {
-                const name = tr.querySelector('.med-name')?.value || '';
-                const dose = tr.querySelector('.med-dose')?.value || '';
-                const freq = tr.querySelector('.med-freq')?.value || '';
-                if (name || dose || freq) {
-                    regMeds.push({ name, dose, freq });
-                }
-            });
-
-            const shortMeds = [];
-            document.querySelectorAll('#shortMedBody tr').forEach(tr => {
-                const name = tr.querySelector('.short-name')?.value || '';
-                const reason = tr.querySelector('.short-reason')?.value || '';
-                const start = tr.querySelector('.short-start')?.value || '';
-                const end = tr.querySelector('.short-end')?.value || '';
-                if (name || reason || start || end) {
-                    shortMeds.push({ name, reason, start, end });
-                }
-            });
-
-            const signatures = {
-                adl: (adlPad && !adlPad.isEmpty()) ? adlPad.toData() : null,
-                pmh: (pmhPad && !pmhPad.isEmpty()) ? pmhPad.toData() : null,
-                falls: (fallsPad && !fallsPad.isEmpty()) ? fallsPad.toData() : null,
-                safety: (safetyPad && !safetyPad.isEmpty()) ? safetyPad.toData() : null,
-                consentClient: (consentClientPad && !consentClientPad.isEmpty()) ? consentClientPad.toData() : null,
-                consentRep: (consentRepPad && !consentRepPad.isEmpty()) ? consentRepPad.toData() : null,
-                hkClient: (hkClientPad && !hkClientPad.isEmpty()) ? hkClientPad.toData() : null,
-                hkRep: (hkRepPad && !hkRepPad.isEmpty()) ? hkRepPad.toData() : null
-            };
-
-            const draft = {
-                savedAt: new Date().toISOString(),
-                targetEmail: targetEmail ? targetEmail.value : '',
-                fields,
-                textareas,
-                selects,
-                checkboxes,
-                radios,
-                regMeds,
-                shortMeds,
-                signatures
-            };
-
-            localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-            const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-            updateDraftStatus(isManual ? `Form saved locally at ${nowTime}` : `Auto-saved at ${nowTime}`, 'success');
-            return true;
+            db.close();
+            return records.sort((a, b) => new Date(b.savedAt || 0) - new Date(a.savedAt || 0));
         } catch (err) {
-            console.error('Failed to save draft:', err);
-            updateDraftStatus('Error saving locally (storage full?)', 'danger');
-            return false;
+            try {
+                const raw = localStorage.getItem(LIB_LS_KEY);
+                const list = raw ? JSON.parse(raw) : [];
+                return Array.isArray(list)
+                    ? list.sort((a, b) => new Date(b.savedAt || 0) - new Date(a.savedAt || 0))
+                    : [];
+            } catch (lsErr) {
+                console.warn('Could not read saved PSP library:', lsErr);
+                return [];
+            }
         }
     }
 
-    function loadLocalDraft() {
+    async function putSavedPsp(record) {
         try {
-            const raw = localStorage.getItem(DRAFT_KEY);
-            if (!raw) return false;
-            const data = JSON.parse(raw);
-            if (!data) return false;
-
-            // Restore text, date, time inputs
-            if (data.fields) {
-                Object.entries(data.fields).forEach(([id, val]) => {
-                    const el = document.getElementById(id);
-                    if (el && el.type !== 'radio' && el.type !== 'checkbox') {
-                        el.value = val;
-                    }
-                });
-            }
-
-            // Restore textareas
-            if (data.textareas) {
-                Object.entries(data.textareas).forEach(([id, val]) => {
-                    const el = document.getElementById(id);
-                    if (el) el.value = val;
-                });
-            }
-
-            // Restore selects
-            if (data.selects) {
-                Object.entries(data.selects).forEach(([id, val]) => {
-                    const el = document.getElementById(id);
-                    if (el) el.value = val;
-                });
-            }
-
-            // Restore checkboxes
-            if (data.checkboxes) {
-                Object.entries(data.checkboxes).forEach(([id, checked]) => {
-                    const el = document.getElementById(id);
-                    if (el && el.type === 'checkbox') {
-                        el.checked = !!checked;
-                    }
-                });
-            }
-
-            // Restore radio buttons
-            if (data.radios) {
-                Object.entries(data.radios).forEach(([name, val]) => {
-                    if (val) {
-                        const radio = document.querySelector(`input[name="${name}"][value="${val}"]`);
-                        if (radio) radio.checked = true;
-                    }
-                });
-            }
-
-            // Restore regular medications
-            if (Array.isArray(data.regMeds) && regMedBody && data.regMeds.length > 0) {
-                regMedBody.innerHTML = '';
-                data.regMeds.forEach(m => {
-                    const tr = document.createElement('tr');
-                    tr.innerHTML = `
-                        <td><input type="text" class="table-input med-name" placeholder="Medication name" value="${escAttr(m.name || '')}"></td>
-                        <td><input type="text" class="table-input med-dose" placeholder="Dose" value="${escAttr(m.dose || '')}"></td>
-                        <td><input type="text" class="table-input med-freq" placeholder="Frequency" value="${escAttr(m.freq || '')}"></td>
-                        <td style="text-align: center;"><button type="button" class="btn-del-row" onclick="removeMedRow(this)">&times;</button></td>
-                    `;
-                    regMedBody.appendChild(tr);
-                });
-            }
-
-            // Restore short medications
-            if (Array.isArray(data.shortMeds) && shortMedBody && data.shortMeds.length > 0) {
-                shortMedBody.innerHTML = '';
-                data.shortMeds.forEach(m => {
-                    const tr = document.createElement('tr');
-                    tr.innerHTML = `
-                        <td><input type="text" class="table-input short-name" placeholder="Medication name" value="${escAttr(m.name || '')}"></td>
-                        <td><input type="text" class="table-input short-reason" placeholder="Reason" value="${escAttr(m.reason || '')}"></td>
-                        <td><input type="text" class="table-input short-start" placeholder="DD/MM/YY" value="${escAttr(m.start || '')}"></td>
-                        <td><input type="text" class="table-input short-end" placeholder="DD/MM/YY" value="${escAttr(m.end || '')}"></td>
-                        <td style="text-align: center;"><button type="button" class="btn-del-row" onclick="removeMedRow(this)">&times;</button></td>
-                    `;
-                    shortMedBody.appendChild(tr);
-                });
-            }
-
-            // Target email
-            if (data.targetEmail && targetEmail) {
-                targetEmail.value = data.targetEmail;
-            }
-
-            // Restore Signatures
-            if (data.signatures) {
-                setTimeout(() => {
-                    if (data.signatures.adl && adlPad) adlPad.fromData(data.signatures.adl);
-                    if (data.signatures.pmh && pmhPad) pmhPad.fromData(data.signatures.pmh);
-                    if (data.signatures.falls && fallsPad) fallsPad.fromData(data.signatures.falls);
-                    if (data.signatures.safety && safetyPad) safetyPad.fromData(data.signatures.safety);
-                    if (data.signatures.consentClient && consentClientPad) consentClientPad.fromData(data.signatures.consentClient);
-                    if (data.signatures.consentRep && consentRepPad) consentRepPad.fromData(data.signatures.consentRep);
-                    if (data.signatures.hkClient && hkClientPad) hkClientPad.fromData(data.signatures.hkClient);
-                    if (data.signatures.hkRep && hkRepPad) hkRepPad.fromData(data.signatures.hkRep);
-                }, 120);
-            }
-
-            // Recalculate risk matrices
-            ['pmh', 'falls', 'safety'].forEach(p => {
-                if (window.calculateRisk) window.calculateRisk(p);
+            const db = await openPspDb();
+            await new Promise((resolve, reject) => {
+                const tx = db.transaction(IDB_STORE, 'readwrite');
+                const store = tx.objectStore(IDB_STORE);
+                const req = store.put(record);
+                req.onsuccess = () => resolve();
+                req.onerror = () => reject(req.error);
             });
-
-            const clientName = data.fields?.custName ? ` (Client: ${data.fields.custName})` : '';
-            const savedTime = data.savedAt ? ` saved at ${new Date(data.savedAt).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}` : '';
-            updateDraftStatus(`Loaded saved draft${clientName}${savedTime}. Click "Clean Form" to start a new customer.`, 'info');
-            return true;
+            db.close();
         } catch (err) {
-            console.error('Error loading local draft:', err);
-            return false;
+            const list = await getAllSavedPsps();
+            const idx = list.findIndex(item => item.id === record.id);
+            if (idx >= 0) list[idx] = record;
+            else list.push(record);
+            localStorage.setItem(LIB_LS_KEY, JSON.stringify(list));
         }
+        await refreshSavedCount();
     }
 
-    function clearLocalDraft() {
-        const confirmMsg = "Are you sure you want to clean the entire form?\n\nThis will erase all current fields, signatures, and the saved draft from this device so you can start a new customer.";
-        if (!confirm(confirmMsg)) return;
+    async function deleteSavedPsp(id) {
+        try {
+            const db = await openPspDb();
+            await new Promise((resolve, reject) => {
+                const tx = db.transaction(IDB_STORE, 'readwrite');
+                const store = tx.objectStore(IDB_STORE);
+                const req = store.delete(id);
+                req.onsuccess = () => resolve();
+                req.onerror = () => reject(req.error);
+            });
+            db.close();
+        } catch (err) {
+            const list = (await getAllSavedPsps()).filter(item => item.id !== id);
+            localStorage.setItem(LIB_LS_KEY, JSON.stringify(list));
+        }
+        await refreshSavedCount();
+    }
 
-        localStorage.removeItem(DRAFT_KEY);
+    async function refreshSavedCount() {
+        const list = await getAllSavedPsps();
+        const text = list.length > 0 ? String(list.length) : '';
+        if (pspLibCountTop) pspLibCountTop.textContent = text;
+        if (pspLibCountBottom) pspLibCountBottom.textContent = text;
+    }
 
-        // Reset all inputs & textareas
+    function collectFormData() {
+        const fields = {};
+        document.querySelectorAll('#pspDocument input[id]').forEach(input => {
+            if (input.type !== 'radio' && input.type !== 'checkbox') {
+                fields[input.id] = input.value;
+            }
+        });
+
+        const textareas = {};
+        document.querySelectorAll('#pspDocument textarea[id]').forEach(ta => {
+            textareas[ta.id] = ta.value;
+        });
+
+        const selects = {};
+        document.querySelectorAll('#pspDocument select[id]').forEach(sel => {
+            selects[sel.id] = sel.value;
+        });
+
+        const checkboxes = {};
+        document.querySelectorAll('#pspDocument input[type="checkbox"][id]').forEach(cb => {
+            checkboxes[cb.id] = cb.checked;
+        });
+
+        const radios = {};
+        document.querySelectorAll('#pspDocument input[type="radio"]:checked').forEach(rb => {
+            radios[rb.name] = rb.value;
+        });
+
+        const regMeds = [];
+        document.querySelectorAll('#regMedBody tr').forEach(tr => {
+            const name = tr.querySelector('.med-name')?.value || '';
+            const dose = tr.querySelector('.med-dose')?.value || '';
+            const freq = tr.querySelector('.med-freq')?.value || '';
+            if (name || dose || freq) {
+                regMeds.push({ name, dose, freq });
+            }
+        });
+
+        const shortMeds = [];
+        document.querySelectorAll('#shortMedBody tr').forEach(tr => {
+            const name = tr.querySelector('.short-name')?.value || '';
+            const reason = tr.querySelector('.short-reason')?.value || '';
+            const start = tr.querySelector('.short-start')?.value || '';
+            const end = tr.querySelector('.short-end')?.value || '';
+            if (name || reason || start || end) {
+                shortMeds.push({ name, reason, start, end });
+            }
+        });
+
+        const signatures = {
+            adl: (adlPad && !adlPad.isEmpty()) ? adlPad.toData() : null,
+            pmh: (pmhPad && !pmhPad.isEmpty()) ? pmhPad.toData() : null,
+            falls: (fallsPad && !fallsPad.isEmpty()) ? fallsPad.toData() : null,
+            safety: (safetyPad && !safetyPad.isEmpty()) ? safetyPad.toData() : null,
+            consentClient: (consentClientPad && !consentClientPad.isEmpty()) ? consentClientPad.toData() : null,
+            consentRep: (consentRepPad && !consentRepPad.isEmpty()) ? consentRepPad.toData() : null,
+            hkClient: (hkClientPad && !hkClientPad.isEmpty()) ? hkClientPad.toData() : null,
+            hkRep: (hkRepPad && !hkRepPad.isEmpty()) ? hkRepPad.toData() : null
+        };
+
+        return {
+            savedAt: new Date().toISOString(),
+            targetEmail: targetEmail ? targetEmail.value : '',
+            fields,
+            textareas,
+            selects,
+            checkboxes,
+            radios,
+            regMeds,
+            shortMeds,
+            signatures
+        };
+    }
+
+    function resetFormInputsOnly() {
         document.querySelectorAll('#pspDocument input[type="text"], #pspDocument input[type="email"], #pspDocument input[type="date"], #pspDocument input[type="time"], #pspDocument input[type="number"]').forEach(el => {
             el.value = '';
         });
         document.querySelectorAll('#pspDocument textarea').forEach(el => {
             el.value = '';
+        });
+        document.querySelectorAll('#pspDocument select').forEach(el => {
+            el.selectedIndex = 0;
         });
         document.querySelectorAll('#pspDocument input[type="checkbox"]').forEach(el => {
             el.checked = false;
@@ -1817,8 +1785,8 @@ document.addEventListener('DOMContentLoaded', () => {
         document.querySelectorAll('#pspDocument input[type="radio"]').forEach(el => {
             el.checked = false;
         });
+        if (targetEmail) targetEmail.value = '';
 
-        // Reset dynamic medication rows to 1 empty row
         if (regMedBody) {
             regMedBody.innerHTML = `
                 <tr>
@@ -1839,7 +1807,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 </tr>`;
         }
 
-        // Clear signature pads
         if (adlPad) adlPad.clear();
         if (pmhPad) pmhPad.clear();
         if (fallsPad) fallsPad.clear();
@@ -1848,6 +1815,559 @@ document.addEventListener('DOMContentLoaded', () => {
         if (consentRepPad) consentRepPad.clear();
         if (hkClientPad) hkClientPad.clear();
         if (hkRepPad) hkRepPad.clear();
+    }
+
+    function applyFormData(data, statusPrefix = 'Loaded') {
+        if (!data) return false;
+
+        resetFormInputsOnly();
+
+        if (data.fields) {
+            Object.entries(data.fields).forEach(([id, val]) => {
+                const el = document.getElementById(id);
+                if (el && el.type !== 'radio' && el.type !== 'checkbox') {
+                    el.value = val;
+                }
+            });
+        }
+
+        if (data.textareas) {
+            Object.entries(data.textareas).forEach(([id, val]) => {
+                const el = document.getElementById(id);
+                if (el) el.value = val;
+            });
+        }
+
+        if (data.selects) {
+            Object.entries(data.selects).forEach(([id, val]) => {
+                const el = document.getElementById(id);
+                if (el) el.value = val;
+            });
+        }
+
+        if (data.checkboxes) {
+            Object.entries(data.checkboxes).forEach(([id, checked]) => {
+                const el = document.getElementById(id);
+                if (el && el.type === 'checkbox') {
+                    el.checked = !!checked;
+                }
+            });
+        }
+
+        if (data.radios) {
+            Object.entries(data.radios).forEach(([name, val]) => {
+                if (val) {
+                    const radio = document.querySelector(`input[name="${name}"][value="${val}"]`);
+                    if (radio) radio.checked = true;
+                }
+            });
+        }
+
+        if (Array.isArray(data.regMeds) && regMedBody && data.regMeds.length > 0) {
+            regMedBody.innerHTML = '';
+            data.regMeds.forEach(m => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td><input type="text" class="table-input med-name" placeholder="Medication name" value="${escAttr(m.name || '')}"></td>
+                    <td><input type="text" class="table-input med-dose" placeholder="Dose" value="${escAttr(m.dose || '')}"></td>
+                    <td><input type="text" class="table-input med-freq" placeholder="Frequency" value="${escAttr(m.freq || '')}"></td>
+                    <td style="text-align: center;"><button type="button" class="btn-del-row" onclick="removeMedRow(this)">&times;</button></td>
+                `;
+                regMedBody.appendChild(tr);
+            });
+        }
+
+        if (Array.isArray(data.shortMeds) && shortMedBody && data.shortMeds.length > 0) {
+            shortMedBody.innerHTML = '';
+            data.shortMeds.forEach(m => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td><input type="text" class="table-input short-name" placeholder="Medication name" value="${escAttr(m.name || '')}"></td>
+                    <td><input type="text" class="table-input short-reason" placeholder="Reason" value="${escAttr(m.reason || '')}"></td>
+                    <td><input type="text" class="table-input short-start" placeholder="DD/MM/YY" value="${escAttr(m.start || '')}"></td>
+                    <td><input type="text" class="table-input short-end" placeholder="DD/MM/YY" value="${escAttr(m.end || '')}"></td>
+                    <td style="text-align: center;"><button type="button" class="btn-del-row" onclick="removeMedRow(this)">&times;</button></td>
+                `;
+                shortMedBody.appendChild(tr);
+            });
+        }
+
+        if (data.targetEmail && targetEmail) {
+            targetEmail.value = data.targetEmail;
+        }
+
+        if (data.signatures) {
+            setTimeout(() => {
+                if (data.signatures.adl && adlPad) adlPad.fromData(data.signatures.adl);
+                if (data.signatures.pmh && pmhPad) pmhPad.fromData(data.signatures.pmh);
+                if (data.signatures.falls && fallsPad) fallsPad.fromData(data.signatures.falls);
+                if (data.signatures.safety && safetyPad) safetyPad.fromData(data.signatures.safety);
+                if (data.signatures.consentClient && consentClientPad) consentClientPad.fromData(data.signatures.consentClient);
+                if (data.signatures.consentRep && consentRepPad) consentRepPad.fromData(data.signatures.consentRep);
+                if (data.signatures.hkClient && hkClientPad) hkClientPad.fromData(data.signatures.hkClient);
+                if (data.signatures.hkRep && hkRepPad) hkRepPad.fromData(data.signatures.hkRep);
+            }, 140);
+        }
+
+        ['pmh', 'falls', 'safety'].forEach(p => {
+            if (window.calculateRisk) window.calculateRisk(p);
+        });
+
+        const label = data.name || data.fields?.custName || '';
+        const clientTag = label ? ` (${label})` : '';
+        const savedDate = data.savedAt ? ` saved on ${formatSavedTimestamp(data.savedAt)}` : '';
+        updateDraftStatus(`${statusPrefix}${clientTag}${savedDate}.`, 'info');
+        return true;
+    }
+
+    function formatSavedTimestamp(isoStr) {
+        try {
+            const d = new Date(isoStr);
+            if (isNaN(d.getTime())) return '';
+            const day = String(d.getDate()).padStart(2, '0');
+            const month = String(d.getMonth() + 1).padStart(2, '0');
+            const year = d.getFullYear();
+            const hh = String(d.getHours()).padStart(2, '0');
+            const mm = String(d.getMinutes()).padStart(2, '0');
+            return `${day}/${month}/${year} at ${hh}:${mm}`;
+        } catch (e) {
+            return '';
+        }
+    }
+
+    function saveLocalDraft(isManual = false) {
+        try {
+            const draft = collectFormData();
+            localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+            const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            if (!isManual) {
+                updateDraftStatus(`Auto-saved at ${nowTime}`, 'success');
+            }
+            return draft;
+        } catch (err) {
+            console.error('Failed to save draft:', err);
+            updateDraftStatus('Error saving locally (storage full?)', 'danger');
+            return null;
+        }
+    }
+
+    function slugifyName(name) {
+        return String(name || '')
+            .trim()
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '') || 'customer';
+    }
+
+    function showSaveConflictModal(customerName) {
+        return new Promise((resolve) => {
+            const existing = document.getElementById('pspConflictModal');
+            if (existing) existing.remove();
+
+            const backdrop = document.createElement('div');
+            backdrop.id = 'pspConflictModal';
+            backdrop.className = 'psp-modal-backdrop';
+            backdrop.innerHTML = `
+                <div class="psp-modal-card" style="max-width: 420px;">
+                    <div class="psp-modal-header">
+                        <h3>PSP Already Saved</h3>
+                        <button type="button" class="psp-modal-close" data-action="cancel" aria-label="Close">&times;</button>
+                    </div>
+                    <div class="psp-modal-body">
+                        <p style="font-size: 13.5px; color: #334155; line-height: 1.5; margin: 0;">
+                            A saved PSP named <strong>${esc(customerName)}</strong> already exists on this device. What would you like to do?
+                        </p>
+                        <div class="psp-conflict-actions">
+                            <button type="button" class="psp-conflict-btn primary" data-action="update">Update Existing "${esc(customerName)}"</button>
+                            <button type="button" class="psp-conflict-btn secondary" data-action="copy">Save as New Copy (Keep Previous)</button>
+                            <button type="button" class="psp-conflict-btn ghost" data-action="cancel">Cancel</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            function close(choice) {
+                backdrop.remove();
+                resolve(choice);
+            }
+
+            backdrop.addEventListener('click', (e) => {
+                if (e.target === backdrop) {
+                    close('cancel');
+                    return;
+                }
+                const btn = e.target.closest('[data-action]');
+                if (btn) close(btn.dataset.action);
+            });
+
+            document.body.appendChild(backdrop);
+        });
+    }
+
+    async function saveNamedPspToLibrary() {
+        let name = (custName && custName.value || '').trim();
+        if (!name) {
+            const entered = prompt('Please enter the Customer Name to save this PSP locally:');
+            if (entered === null) return;
+            name = entered.trim();
+            if (!name) {
+                alert('Customer Name is required to save this PSP on the device.');
+                if (custName) custName.focus();
+                return;
+            }
+            if (custName) {
+                custName.value = name;
+                custName.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+        }
+
+        const draft = saveLocalDraft(true) || collectFormData();
+        const existingList = await getAllSavedPsps();
+        const baseId = slugifyName(name);
+        const existingSameName = existingList.find(item =>
+            item.id === baseId || (item.name || '').trim().toLowerCase() === name.toLowerCase()
+        );
+
+        let recordId = baseId;
+        let displayName = name;
+
+        if (existingSameName) {
+            const choice = await showSaveConflictModal(existingSameName.name || name);
+            if (choice === 'cancel') return;
+            if (choice === 'update') {
+                recordId = existingSameName.id;
+                displayName = existingSameName.name || name;
+            } else {
+                const now = new Date();
+                const stamp = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                recordId = `${baseId}-${Date.now()}`;
+                displayName = `${name} (${stamp})`;
+            }
+        }
+
+        const record = {
+            id: recordId,
+            name: displayName,
+            customerName: name,
+            assessDate: draft.fields?.custAssessDate || '',
+            ...draft
+        };
+
+        try {
+            await putSavedPsp(record);
+            updateDraftStatus(`Saved "${displayName}" locally on this device (${formatSavedTimestamp(record.savedAt)}).`, 'success');
+        } catch (err) {
+            console.error('Error saving PSP to library:', err);
+            updateDraftStatus('Could not save PSP locally (storage full or blocked).', 'danger');
+            alert('Error saving PSP locally on this device. Please free some storage or try again.');
+        }
+    }
+
+    function exportPspToJsonFile(rec) {
+        const displayName = rec.name || rec.customerName || rec.fields?.custName || 'Customer';
+        const safeName = displayName.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Customer';
+        const d = rec.savedAt ? new Date(rec.savedAt) : new Date();
+        const dateStamp = !isNaN(d.getTime())
+            ? `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`
+            : formattedToday.replace(/\//g, '-');
+        const fileName = `InisCare_PSP_${safeName}_${dateStamp}.json`;
+
+        const payload = {
+            format: 'iniscare-psp-backup',
+            version: 1,
+            name: displayName,
+            customerName: rec.customerName || rec.fields?.custName || displayName,
+            assessDate: rec.assessDate || rec.fields?.custAssessDate || '',
+            savedAt: rec.savedAt || new Date().toISOString(),
+            targetEmail: rec.targetEmail || '',
+            fields: rec.fields || {},
+            textareas: rec.textareas || {},
+            selects: rec.selects || {},
+            checkboxes: rec.checkboxes || {},
+            radios: rec.radios || {},
+            regMeds: rec.regMeds || [],
+            shortMeds: rec.shortMeds || [],
+            signatures: rec.signatures || {}
+        };
+
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        return fileName;
+    }
+
+    async function openSavedPspsModal() {
+        const existing = document.getElementById('pspLibraryModal');
+        if (existing) existing.remove();
+
+        const allRecords = await getAllSavedPsps();
+
+        const backdrop = document.createElement('div');
+        backdrop.id = 'pspLibraryModal';
+        backdrop.className = 'psp-modal-backdrop';
+        backdrop.innerHTML = `
+            <div class="psp-modal-card">
+                <div class="psp-modal-header">
+                    <h3>Saved PSPs (This Device)</h3>
+                    <button type="button" class="psp-modal-close" id="btnClosePspModal" aria-label="Close">&times;</button>
+                </div>
+                <div class="psp-modal-body">
+                    <input type="text" id="pspSearchInput" class="psp-modal-search" placeholder="Search by customer name...">
+                    <div class="psp-modal-toolbar">
+                        <button type="button" class="psp-btn-import" id="btnImportPspFile">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                <polyline points="17 8 12 3 7 8"></polyline>
+                                <line x1="12" y1="3" x2="12" y2="15"></line>
+                            </svg>
+                            <span>Import .json Backup</span>
+                        </button>
+                        <input type="file" id="pspImportFileInput" accept=".json,application/json" style="display:none;">
+                        <span class="psp-modal-notice" id="pspModalNotice"></span>
+                    </div>
+                    <div id="pspSavedListContainer" class="psp-saved-list"></div>
+                </div>
+                <div class="psp-modal-footer">
+                    Saved locally on this phone/tablet/PC only &bull; Use Export/Import .json to back up or transfer between devices
+                </div>
+            </div>
+        `;
+
+        document.body.appendChild(backdrop);
+
+        const searchInput = document.getElementById('pspSearchInput');
+        const listContainer = document.getElementById('pspSavedListContainer');
+        const closeBtn = document.getElementById('btnClosePspModal');
+        const importBtn = document.getElementById('btnImportPspFile');
+        const importInput = document.getElementById('pspImportFileInput');
+        const noticeEl = document.getElementById('pspModalNotice');
+
+        function setModalNotice(msg, isError = false) {
+            if (!noticeEl) return;
+            noticeEl.textContent = msg;
+            noticeEl.className = isError ? 'psp-modal-notice error' : 'psp-modal-notice';
+        }
+
+        function renderList(filterText = '') {
+            const q = filterText.trim().toLowerCase();
+            const filtered = q
+                ? allRecords.filter(r =>
+                    (r.name || '').toLowerCase().includes(q) ||
+                    (r.customerName || '').toLowerCase().includes(q) ||
+                    (r.assessDate || '').toLowerCase().includes(q)
+                )
+                : allRecords;
+
+            if (filtered.length === 0) {
+                listContainer.innerHTML = `
+                    <div class="psp-empty-state">
+                        ${allRecords.length === 0
+                            ? 'No saved PSPs found on this device yet.<br>Fill in a <strong>Customer Name</strong> and tap <strong>Save Form</strong>, or import a <strong>.json</strong> backup.'
+                            : 'No saved PSP matches your search.'}
+                    </div>
+                `;
+                return;
+            }
+
+            listContainer.innerHTML = filtered.map(rec => {
+                const displayName = rec.name || rec.fields?.custName || 'Unnamed Customer';
+                const savedText = rec.savedAt ? `Saved ${formatSavedTimestamp(rec.savedAt)}` : 'Saved locally';
+                const assessText = rec.assessDate ? ` &bull; Assessment: ${esc(rec.assessDate)}` : '';
+                return `
+                    <div class="psp-saved-item" data-id="${escAttr(rec.id)}">
+                        <div class="psp-saved-info">
+                            <div class="psp-saved-name">${esc(displayName)}</div>
+                            <div class="psp-saved-meta">${savedText}${assessText}</div>
+                        </div>
+                        <div class="psp-saved-actions">
+                            <button type="button" class="psp-btn-open-item" data-open-id="${escAttr(rec.id)}">Open</button>
+                            <button type="button" class="psp-btn-exp-item" data-export-id="${escAttr(rec.id)}" title="Download .json backup file">Export</button>
+                            <button type="button" class="psp-btn-del-item" data-del-id="${escAttr(rec.id)}">Delete</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        renderList();
+
+        if (importBtn && importInput) {
+            importBtn.addEventListener('click', () => {
+                importInput.value = '';
+                importInput.click();
+            });
+
+            importInput.addEventListener('change', async () => {
+                const file = importInput.files && importInput.files[0];
+                if (!file) return;
+                try {
+                    const text = await file.text();
+                    const parsed = JSON.parse(text);
+                    if (!parsed || typeof parsed !== 'object' || (!parsed.fields && !parsed.textareas && !parsed.radios)) {
+                        setModalNotice('Invalid PSP backup file.', true);
+                        return;
+                    }
+                    const fallbackName = file.name.replace(/^InisCare_PSP_/i, '').replace(/\.json$/i, '').replace(/_/g, ' ').trim();
+                    const importedName = String(parsed.name || parsed.customerName || parsed.fields?.custName || fallbackName || 'Imported Customer').trim();
+                    const baseId = slugifyName(importedName);
+
+                    const existingSame = allRecords.find(item =>
+                        item.id === baseId || (item.name || '').trim().toLowerCase() === importedName.toLowerCase()
+                    );
+
+                    let recordId = baseId;
+                    let displayName = importedName;
+
+                    if (existingSame) {
+                        const choice = await showSaveConflictModal(existingSame.name || importedName);
+                        if (choice === 'cancel') return;
+                        if (choice === 'update') {
+                            recordId = existingSame.id;
+                            displayName = existingSame.name || importedName;
+                        } else {
+                            const now = new Date();
+                            const stamp = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                            recordId = `${baseId}-${Date.now()}`;
+                            displayName = `${importedName} (${stamp})`;
+                        }
+                    }
+
+                    const record = {
+                        id: recordId,
+                        name: displayName,
+                        customerName: parsed.customerName || parsed.fields?.custName || importedName,
+                        assessDate: parsed.assessDate || parsed.fields?.custAssessDate || '',
+                        savedAt: parsed.savedAt || new Date().toISOString(),
+                        targetEmail: parsed.targetEmail || '',
+                        fields: parsed.fields || {},
+                        textareas: parsed.textareas || {},
+                        selects: parsed.selects || {},
+                        checkboxes: parsed.checkboxes || {},
+                        radios: parsed.radios || {},
+                        regMeds: Array.isArray(parsed.regMeds) ? parsed.regMeds : [],
+                        shortMeds: Array.isArray(parsed.shortMeds) ? parsed.shortMeds : [],
+                        signatures: parsed.signatures || {}
+                    };
+
+                    await putSavedPsp(record);
+                    const idx = allRecords.findIndex(r => r.id === record.id);
+                    if (idx >= 0) allRecords[idx] = record;
+                    else allRecords.unshift(record);
+                    allRecords.sort((a, b) => new Date(b.savedAt || 0) - new Date(a.savedAt || 0));
+
+                    renderList(searchInput ? searchInput.value : '');
+                    setModalNotice(`Imported "${displayName}"!`);
+                } catch (err) {
+                    console.error('Import PSP error:', err);
+                    setModalNotice('Could not read .json file.', true);
+                }
+            });
+        }
+
+        if (searchInput) {
+            searchInput.addEventListener('input', () => renderList(searchInput.value));
+            if (allRecords.length > 0 && window.innerWidth > 768) {
+                setTimeout(() => searchInput.focus(), 60);
+            }
+        }
+
+        function closeModal() {
+            backdrop.remove();
+        }
+
+        if (closeBtn) closeBtn.addEventListener('click', closeModal);
+        backdrop.addEventListener('click', async (e) => {
+            if (e.target === backdrop) {
+                closeModal();
+                return;
+            }
+
+            const expBtn = e.target.closest('[data-export-id]');
+            if (expBtn) {
+                const id = expBtn.getAttribute('data-export-id');
+                const rec = allRecords.find(r => r.id === id);
+                if (!rec) return;
+                const fileName = exportPspToJsonFile(rec);
+                setModalNotice(`Exported ${fileName}`);
+                return;
+            }
+
+            const openBtn = e.target.closest('[data-open-id]');
+            if (openBtn) {
+                const id = openBtn.getAttribute('data-open-id');
+                const rec = allRecords.find(r => r.id === id);
+                if (!rec) return;
+
+                const hasCurrentName = (custName && custName.value || '').trim().length > 0;
+                if (hasCurrentName) {
+                    const ok = confirm(`Open "${rec.name || rec.customerName || 'PSP'}"?\n\nCurrent unsaved edits on screen will be replaced. Make sure you clicked "Save Form" first if you want to keep them.`);
+                    if (!ok) return;
+                }
+
+                applyFormData(rec, 'Opened saved PSP');
+                try {
+                    localStorage.setItem(DRAFT_KEY, JSON.stringify({
+                        savedAt: rec.savedAt,
+                        targetEmail: rec.targetEmail || '',
+                        fields: rec.fields || {},
+                        textareas: rec.textareas || {},
+                        selects: rec.selects || {},
+                        checkboxes: rec.checkboxes || {},
+                        radios: rec.radios || {},
+                        regMeds: rec.regMeds || [],
+                        shortMeds: rec.shortMeds || [],
+                        signatures: rec.signatures || {}
+                    }));
+                } catch (e2) {}
+
+                closeModal();
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+                return;
+            }
+
+            const delBtn = e.target.closest('[data-del-id]');
+            if (delBtn) {
+                const id = delBtn.getAttribute('data-del-id');
+                const rec = allRecords.find(r => r.id === id);
+                if (!rec) return;
+                if (!confirm(`Delete the saved PSP "${rec.name || rec.customerName || 'Unnamed'}" from this device?\n\nThis cannot be undone.`)) return;
+
+                await deleteSavedPsp(id);
+                const idx = allRecords.findIndex(r => r.id === id);
+                if (idx >= 0) allRecords.splice(idx, 1);
+                renderList(searchInput ? searchInput.value : '');
+                setModalNotice('Deleted from this device.');
+            }
+        });
+    }
+
+    function loadLocalDraft() {
+        try {
+            const raw = localStorage.getItem(DRAFT_KEY);
+            if (!raw) return false;
+            const data = JSON.parse(raw);
+            if (!data) return false;
+            return applyFormData(data, 'Loaded auto-saved draft');
+        } catch (err) {
+            console.error('Error loading local draft:', err);
+            return false;
+        }
+    }
+
+    function clearLocalDraft() {
+        const confirmMsg = "Are you sure you want to clean the current form?\n\nThis clears all fields and signatures on screen so you can start a new customer. PSPs saved with \"Save Form\" will stay safe in \"Open\".";
+        if (!confirm(confirmMsg)) return;
+
+        localStorage.removeItem(DRAFT_KEY);
+        resetFormInputsOnly();
 
         // Re-populate default dates
         if (custAssessDate) custAssessDate.value = formattedToday;
@@ -1856,20 +2376,33 @@ document.addEventListener('DOMContentLoaded', () => {
             if (el) el.value = formattedToday;
         });
 
-        // Recalculate risks
         ['pmh', 'falls', 'safety'].forEach(p => {
             if (window.calculateRisk) window.calculateRisk(p);
         });
 
-        updateDraftStatus('Form and draft cleared. Ready for new customer.', 'info');
+        updateDraftStatus('Form cleared. Ready for new customer (saved PSPs kept in Open).', 'info');
         window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
     // Attach button listeners
+    if (btnOpenLocal) {
+        btnOpenLocal.addEventListener('click', (e) => {
+            e.preventDefault();
+            openSavedPspsModal();
+        });
+    }
+
+    if (btnOpenLocalTop) {
+        btnOpenLocalTop.addEventListener('click', (e) => {
+            e.preventDefault();
+            openSavedPspsModal();
+        });
+    }
+
     if (btnSaveLocal) {
         btnSaveLocal.addEventListener('click', (e) => {
             e.preventDefault();
-            saveLocalDraft(true);
+            saveNamedPspToLibrary();
         });
     }
 
@@ -1880,7 +2413,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Debounced Auto-save on user input
+    // Debounced Auto-save on user input (working draft only — never overwrites saved library items)
     let autoSaveTimer = null;
     function triggerAutoSave() {
         clearTimeout(autoSaveTimer);
@@ -1895,6 +2428,7 @@ document.addEventListener('DOMContentLoaded', () => {
         docEl.addEventListener('change', triggerAutoSave);
     }
 
-    // Attempt to restore saved draft on initial page load
+    // Initialize saved count badge and restore working draft
+    refreshSavedCount();
     loadLocalDraft();
 });
