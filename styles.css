@@ -2057,16 +2057,10 @@ body.in-app-env .portal-app-banner {
 /* ========================================================
    PSP LOCAL LIBRARY (OPEN / SAVE SAVED PSPs MODAL)
    ======================================================== */
-.btn-open-local {
-    color: var(--primary);
-    border-color: #b7dad6;
-    background: #f0f9f8;
-}
-
 .btn-open-local:hover {
-    background: #e1f3f0;
-    color: var(--primary-dark);
-    border-color: var(--primary);
+    background: #f1f5f9;
+    color: #334155;
+    border-color: #94a3b8;
 }
 
 .nav-open-psp-btn {
@@ -2078,7 +2072,7 @@ body.in-app-env .portal-app-banner {
     font-size: 13px;
     font-family: inherit;
     background: var(--white);
-    border: 1px solid #b7dad6;
+    border: none;
     padding: 6px 14px;
     border-radius: 20px;
     box-shadow: var(--shadow-sm);
@@ -2088,7 +2082,6 @@ body.in-app-env .portal-app-banner {
 
 .nav-open-psp-btn:hover {
     background: var(--primary-light);
-    border-color: var(--primary);
 }
 
 .psp-lib-count {
@@ -2104,6 +2097,10 @@ body.in-app-env .portal-app-banner {
     font-size: 10.5px;
     font-weight: 700;
     line-height: 1;
+}
+
+.btn-open-local .psp-lib-count {
+    background: #64748b;
 }
 
 .psp-lib-count:empty {
